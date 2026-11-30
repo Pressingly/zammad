@@ -13,9 +13,7 @@ RSpec.describe Auth::MaintenanceMode do
       it { is_expected.to be(false) }
     end
 
-    context 'with maintenance mode' do
-      before { Setting.set('maintenance_mode', true) }
-
+    shared_examples 'blocking users without maintenance permissions' do
       it { is_expected.to be(true) }
 
       context 'when the user has maintenance permissions' do
@@ -35,6 +33,18 @@ RSpec.describe Auth::MaintenanceMode do
 
         it { is_expected.to be(true) }
       end
+    end
+
+    context 'with maintenance mode' do
+      before { Setting.set('maintenance_mode', true) }
+
+      include_examples 'blocking users without maintenance permissions'
+    end
+
+    context 'with import mode' do
+      before { Setting.set('import_mode', true) }
+
+      include_examples 'blocking users without maintenance permissions'
     end
   end
 end

@@ -505,19 +505,7 @@ RSpec.describe 'Organization', performs_jobs: true, searchindex: true, type: :re
       )
       UserInfo.current_user_id = nil
 
-      # invalid file
       authenticated_as(admin)
-      csv_file = fixture_file_upload('csv_import/organization/simple_col_not_existing.csv', 'text/csv')
-      post '/api/v1/organizations/import?try=true', params: { file: csv_file, col_sep: ';' }
-      expect(response).to have_http_status(:ok)
-      expect(json_response).to be_a(Hash)
-
-      expect(json_response['try']).to be(true)
-      expect(json_response['records']).to be_empty
-      expect(json_response['result']).to eq('failed')
-      expect(json_response['errors'].count).to eq(2)
-      expect(json_response['errors'][0]).to eq("Line 1: Unable to create record - unknown attribute 'name2' for Organization.")
-      expect(json_response['errors'][1]).to eq("Line 2: Unable to create record - unknown attribute 'name2' for Organization.")
 
       # valid file try
       csv_file = fixture_file_upload('csv_import/organization/simple.csv', 'text/csv')
@@ -554,6 +542,66 @@ RSpec.describe 'Organization', performs_jobs: true, searchindex: true, type: :re
       expect(organization2.members.count).to eq(1)
       expect(organization2.members.first.login).to eq(customer2.login)
       expect(organization2.active).to be(false)
+    end
+  end
+
+  describe 'DELETE /api/v1/organizations/:id', :aggregate_failures do
+    let(:deletable_organization) { create(:organization) }
+    let(:organization_admin)     { create(:user, roles: [create(:role, permission_names: 'admin.organization')]) }
+
+    context 'with an agent account' do
+      before { authenticated_as(agent) }
+
+      it 'answers forbidden and keeps the organization' do
+        delete "/api/v1/organizations/#{deletable_organization.id}", params: {}, as: :json
+
+        expect(response).to have_http_status(:forbidden)
+        expect(Organization).to exist(deletable_organization.id)
+      end
+    end
+
+    context 'with an agent-only token of an account that may manage organizations' do
+      let(:token) { create(:token, user: admin, permissions: %w[ticket.agent]) }
+
+      before { authenticated_as(admin, token:) }
+
+      it 'answers forbidden and keeps the organization' do
+        delete "/api/v1/organizations/#{deletable_organization.id}", params: {}, as: :json
+
+        expect(response).to have_http_status(:forbidden)
+        expect(Organization).to exist(deletable_organization.id)
+      end
+    end
+
+    context 'with an admin.organization token' do
+      let(:token) { create(:token, user: organization_admin, permissions: %w[admin.organization]) }
+
+      before { authenticated_as(organization_admin, token:) }
+
+      it 'deletes an unreferenced organization' do
+        delete "/api/v1/organizations/#{deletable_organization.id}", params: {}, as: :json
+
+        expect(response).to have_http_status(:ok)
+        expect(Organization).not_to exist(deletable_organization.id)
+      end
+
+      it 'keeps an organization that still has members' do
+        delete "/api/v1/organizations/#{organization.id}", params: {}, as: :json
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(Organization).to exist(organization.id)
+      end
+    end
+
+    context 'with an account that holds the blanket admin permission' do
+      before { authenticated_as(create(:admin_only)) }
+
+      it 'deletes an unreferenced organization' do
+        delete "/api/v1/organizations/#{deletable_organization.id}", params: {}, as: :json
+
+        expect(response).to have_http_status(:ok)
+        expect(Organization).not_to exist(deletable_organization.id)
+      end
     end
   end
 

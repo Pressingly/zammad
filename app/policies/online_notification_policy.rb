@@ -35,10 +35,6 @@ class OnlineNotificationPolicy < ApplicationPolicy
     user == record.user
   end
 
-  def relation
-    object_klass.find_by(id: record.o_id)
-  end
-
   def own_standalone?(standalone)
     OnlineNotification.own_standalone_ids(user).exists?(standalone.id)
   end

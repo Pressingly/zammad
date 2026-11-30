@@ -23,7 +23,7 @@ RSpec.describe Gql::Context::CurrentUserAware, type: :graphql do
     end
   end
 
-  # The user stays attached to the connection, so this is where a connection that maintenance
+  # The user stays attached to the connection, so this is where a connection that a maintenance
   #   mode no longer authorizes becomes a logged out client.
   context 'with a channel whose connection is no longer authorized' do
     let(:channel) { build_mock_channel.tap { |c| c.connection = instance_double(ApplicationCable::Connection, still_authorized?: false) } }

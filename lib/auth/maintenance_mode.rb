@@ -17,11 +17,6 @@
 #   was toggled, since Setting#broadcast_frontend triggers a config update on every save.
 module Auth::MaintenanceMode
 
-  # @return [Boolean] whether maintenance mode is on.
-  def self.active?
-    Setting.get('maintenance_mode') == true
-  end
-
   # Deliberately does not log a denial: this is asked per event and per run of a client loop, so
   #   a line per denial would flood the log for as long as maintenance mode is on. The HTTP entry
   #   point logs its own denial instead (see ApplicationController::ChecksMaintenance).
@@ -36,6 +31,10 @@ module Auth::MaintenanceMode
     return false if user.permissions?('admin.maintenance')
 
     !switched_from_maintenance_admin?(switched_from_user_id)
+  end
+
+  def self.active?
+    Setting.get('maintenance_mode') == true || Setting.get('import_mode') == true
   end
 
   # An impersonated session is only as privileged as the user who switched.

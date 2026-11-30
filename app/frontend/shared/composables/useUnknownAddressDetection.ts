@@ -7,6 +7,7 @@ import {
   useNotifications,
 } from '#shared/components/CommonNotifications/index.ts'
 import { useApplicationStore } from '#shared/stores/application.ts'
+import { navigateTo } from '#shared/utils/navigation.ts'
 
 const NOTIFICATION_ID = 'unknown-fqdn-redirect'
 
@@ -55,7 +56,7 @@ export const useUnknownAddressDetection = () => {
       actionCallback: () => {
         const redirectUrl = getRedirectUrl()
 
-        if (redirectUrl) window.location.href = redirectUrl
+        if (redirectUrl) navigateTo(redirectUrl)
       },
     })
   }

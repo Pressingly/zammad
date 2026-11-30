@@ -7,8 +7,11 @@ import { mockApplicationConfig } from '#tests/support/mock-applicationConfig.ts'
 import { useNotifications } from '#shared/components/CommonNotifications/index.ts'
 import { useApplicationStore } from '#shared/stores/application.ts'
 import type { ConfigList } from '#shared/types/store.ts'
+import { navigateTo } from '#shared/utils/navigation.ts'
 
 import { useUnknownAddressDetection } from '../useUnknownAddressDetection.ts'
+
+vi.mock('#shared/utils/navigation.ts')
 
 let scope: EffectScope
 
@@ -29,22 +32,11 @@ const configure = (config: {
   })
 }
 
-// jsdom refuses to navigate away, so the current address is a plain object that records the redirect in its href.
-const visit = (url: string) => {
-  const { protocol, host, pathname, search, hash, href } = new URL(url)
-
-  vi.stubGlobal('location', { protocol, host, pathname, search, hash, href })
-}
-
 describe('useUnknownAddressDetection', () => {
-  beforeEach(() => {
-    visit('http://localhost:3000/desktop')
-  })
-
   afterEach(() => {
     scope.stop()
     useNotifications().removeNotification('unknown-fqdn-redirect')
-    vi.unstubAllGlobals()
+    window.history.replaceState({}, '', '/')
   })
 
   it('stays silent when the address matches the configured FQDN and HTTP type', () => {
@@ -113,14 +105,14 @@ describe('useUnknownAddressDetection', () => {
   })
 
   it('redirects to the same page on the configured address', () => {
-    visit('http://localhost:3000/desktop/tickets/1?foo=bar#baz')
+    window.history.replaceState({}, '', '/desktop/tickets/1?foo=bar#baz')
     configure({ fqdn: 'zammad.org', http_type: 'https' })
 
     detectUnknownAddress()
 
     useNotifications().notifications.value[0].actionCallback?.()
 
-    expect(window.location.href).toBe('https://zammad.org/desktop/tickets/1?foo=bar#baz')
+    expect(navigateTo).toHaveBeenCalledWith('https://zammad.org/desktop/tickets/1?foo=bar#baz')
   })
 
   it('redirects to the page that is current when switching, not when the warning appeared', () => {
@@ -128,11 +120,11 @@ describe('useUnknownAddressDetection', () => {
 
     detectUnknownAddress()
 
-    visit('http://localhost:3000/desktop/tickets/2')
+    window.history.replaceState({}, '', '/desktop/tickets/2')
 
     useNotifications().notifications.value[0].actionCallback?.()
 
-    expect(window.location.href).toBe('https://zammad.org/desktop/tickets/2')
+    expect(navigateTo).toHaveBeenCalledWith('https://zammad.org/desktop/tickets/2')
   })
 
   it('redirects to the primary FQDN when the alternative FQDN is used with the wrong protocol', () => {
@@ -142,7 +134,7 @@ describe('useUnknownAddressDetection', () => {
 
     useNotifications().notifications.value[0].actionCallback?.()
 
-    expect(window.location.href).toBe('https://zammad.org/desktop')
+    expect(navigateTo).toHaveBeenCalledWith('https://zammad.org/')
   })
 
   it('keeps the current protocol when no HTTP type is configured', () => {
@@ -152,7 +144,7 @@ describe('useUnknownAddressDetection', () => {
 
     useNotifications().notifications.value[0].actionCallback?.()
 
-    expect(window.location.href).toBe('http://zammad.org/desktop')
+    expect(navigateTo).toHaveBeenCalledWith('http://zammad.org/')
   })
 
   it('survives a login attempt or logout clearing all notifications', () => {

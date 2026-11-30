@@ -2,6 +2,91 @@
 
 ## Upcoming releases
 
+### The organization `shared` attribute will be replaced by a sharing mode
+
+**Who is affected?** API clients, imports, integrations and third-party packages that read or write the
+`shared` attribute of organizations, create organizations without setting it, or create conditions on
+it.
+
+The "Shared organization" setting is a boolean today: `true` lets every customer of the organization see
+and update the tickets of all other members, and `false` limits customers to their own tickets. Starting
+with Zammad 7.4, it will be replaced with a sharing mode offering four modes, "None", "Per role",
+"Per member" and "Everyone", so that wider ticket visibility can be granted to selected roles or
+customers only. For the attribute this means:
+
+- The sharing mode will be stored in a new attribute `sharing_mode` with the values `none`, `per_role`,
+  `per_member` and `everyone`, and the selected roles or members will be stored and returned through the
+  API with it. The `shared` database column and the `shared` field of the GraphQL API will be removed.
+- The REST API will keep `shared` beside `sharing_mode`, as a boolean derived from the mode. Reads will
+  return `false` for "None" and `true` for every other mode, so `true` will no longer mean that every
+  member sees the tickets of all other members: under "Per role" and "Per member" only the selected ones
+  will.
+- Writing `false` to `shared` through the REST API will set the mode to "None", and writing `true` will
+  set it to "Everyone", also for an organization set to "Per role" or "Per member", whose selected roles
+  or members will then be discarded. When a request carries both attributes, `sharing_mode` will decide
+  and `shared` will be ignored. The CSV import of organizations will accept a `shared` column by the same
+  rule.
+- Organizations created without `shared` and `sharing_mode` will default to "None" instead of today's
+  `true`, so their customers will no longer see each other's tickets.
+- `sharing_mode`, its selections and `shared` will be readable and writable only by users with the
+  `admin.organization` permission, in every interface and through the API. Agents without that
+  permission, who receive the flag in API responses today, and customers will no longer receive them.
+
+Existing organizations will be migrated automatically (`true` becomes "Everyone", `false` becomes
+"None"), and so will stored conditions on "Organization › Shared organization" in overviews, triggers,
+SLAs, scheduler jobs, core workflows, report profiles and settings, together with core workflow actions
+on it. Conditions created through the API afterwards will have to use `sharing_mode`.
+
+⚠️ Before updating to Zammad 7.4, set `shared` explicitly when creating organizations whose customers
+should see each other's tickets, and run clients and imports with an account that has the
+`admin.organization` permission. With the update, switch GraphQL clients and code that reads the database
+column to `sharing_mode`, and make sure REST clients no longer write `shared: true` back to organizations
+that use "Per role" or "Per member".
+
+**Related issue:** [#6364](https://github.com/zammad/zammad/issues/6364)
+
+### Switching into another user's session will require the `admin.user` permission
+
+**Who is affected?** Admins of systems that gave the `admin.session` permission to a role without
+`admin.user` and use that role to switch into other users' sessions through
+`GET /api/v1/sessions/switch/:id`.
+
+The endpoint has been permitted for users with either `admin.session` or `admin.user`. `admin.session`
+is meant for listing and ending active sessions; the "View from user's perspective" action in the user
+management already requires `admin.user`, as does impersonating a user through the `From` (formerly
+`X-On-Behalf-Of`) header. Starting with Zammad 7.4, the endpoint will require `admin.user`, and requests
+from users with only `admin.session` will receive `403 Forbidden`.
+
+⚠️ Grant `admin.user` to such roles before updating to Zammad 7.4, or stop relying on the switch.
+
+**Related issue:** [#6506](https://github.com/zammad/zammad/issues/6506)
+
+### `String#utf8_encode` and `Object#to_utf8` will be removed
+
+**Who is affected?** Developers of third-party packages, patches or add-ons that still call
+`String#utf8_encode` or `Object#to_utf8`.
+
+Both core extensions, deprecated since Zammad 7.3, will be removed in Zammad 8.0. Code still calling
+them will then raise `NoMethodError`.
+
+⚠️ Switch such code to `TextEncoding.utf8_encode` before updating to Zammad 8.0.
+
+**Related issue:** [#6371](https://github.com/zammad/zammad/issues/6371)
+
+### Debian 11 will no longer be supported
+
+**Who is affected?** Admins of instances installed from the Zammad package repository on Debian 11
+("bullseye").
+
+Debian 11 reached its LTS end of life on 2026-08-31 and no longer receives security updates. A future
+release will therefore no longer be built for it, and the package repository will provide no Debian 11
+packages for that release and later ones. Zammad 7.1 keeps receiving Debian 11 packages until it goes
+out of maintenance.
+
+⚠️ Upgrade the operating system to a supported Debian release before updating.
+
+**Related issue:** [#6360](https://github.com/zammad/zammad/issues/6360)
+
 ### Inline attachments will be listed separately in ticket article API responses
 
 **Who is affected?** Integrations that read inline images from the `attachments` list of ticket article
@@ -14,32 +99,6 @@ will be returned in a dedicated `inline_attachments` key instead.
 ⚠️ Update such integrations to read inline images from the new `inline_attachments` key.
 
 **Related issue:** [#6254](https://github.com/zammad/zammad/issues/6254)
-
-### Deleting organizations via API will require the `admin.organization` permission
-
-**Who is affected?** Integrations that call `DELETE /api/v1/organizations/:id` with a token that only
-has the `ticket.agent` permission.
-
-The endpoint has historically been permitted for users with only the `ticket.agent` permission. That is
-deprecated and will be restricted to `admin.organization` in a future release; agent tokens will then
-receive `403 Forbidden`.
-
-⚠️ Switch such integrations to an account with the `admin.organization` permission.
-
-**Related issue:** [#6315](https://github.com/zammad/zammad/issues/6315)
-
-### Import mode will also enable maintenance mode
-
-**Who is affected?** Admins of instances that are left in import mode while users are expected to work
-in them.
-
-Import mode was never intended for productive environments. In a future release, an instance running in
-import mode will automatically run in maintenance mode as well, which prevents non-admin users from
-logging in.
-
-⚠️ Disable import mode before letting users work in the instance.
-
-**Related issue:** [#6237](https://github.com/zammad/zammad/issues/6237)
 
 ### `Exceptions::UnprocessableEntity` will be removed
 
@@ -71,7 +130,7 @@ instead.
 
 **Related issue:** [#5580](https://github.com/zammad/zammad/issues/5580)
 
-## 7.2
+## 7.3
 
 ### The ticket search matches only customer visible data for customers
 
@@ -85,7 +144,7 @@ Elasticsearch, tags, mentions, checklists and every indexed attribute, including
 `field:value` syntax. A customer could therefore learn whether an internal note contains a term by
 watching which of their tickets show up. For the customer access, the search now matches only
 non-internal articles with their attachments and the ticket fields `title`, `number`, `hook_number`,
-`state.name`, `customer.firstname`, `customer.lastname` and `organization.name`. Field syntax on any
+`state.name`, `group.name`, `customer.firstname`, `customer.lastname` and `organization.name`. Field syntax on any
 other field is treated as literal text. The `condition` parameter of `GET /api/v1/tickets/search` and
 the `filter` argument of the GraphQL search accept only ticket attributes visible to customers plus
 `customer.firstname`, `customer.lastname`, `owner.firstname`, `owner.lastname` and
@@ -122,6 +181,133 @@ the web server configuration they already have.
 SSO setup, let the proxy set exactly one of the two headers and clear the other.
 
 **Related advisory:** [GHSA-4749-hj8h-f4jf](https://github.com/zammad/zammad/security/advisories/GHSA-4749-hj8h-f4jf)
+
+### Unprocessable emails no longer create `FailedEmail` records
+
+**Who is affected?** Admins who notice unprocessable emails through the health check or handle them
+with the `zammad:email_parser:failed_email` rake tasks, and developers of packages that call
+`Channel::EmailParser#process` with its third argument.
+
+An inbound email that could not be processed used to be stored as a `FailedEmail` record outside any
+ticket. The record counted towards the `emails that could not be processed` issue of the health
+check and the "Monitoring" section, and waited for an admin to export or reprocess it with
+`zammad run rake zammad:email_parser:failed_email:export_all` or
+`zammad run rake zammad:email_parser:failed_email:reprocess_all`.
+
+Mail processing now creates a ticket for every email instead. A malformed or missing `From` header
+no longer prevents a ticket: the customer is created from the address without an email address, or
+the ticket gets the system account as customer. An email that still cannot be processed becomes an
+error ticket titled `Unprocessable email` in the group of the receiving email channel, with the raw
+email and a processing log attached to an internal note. No new `FailedEmail` records are created,
+so the health check and the system report no longer report new failures; records that exist before
+the update are kept and not migrated, and the rake tasks keep working on them. Reprocessing such a
+record turns it into an error ticket and removes it when the email still cannot be processed.
+
+`Channel::EmailParser#process` lost its third argument, which chose between raising and returning
+`false` on a failure. The method now creates the error ticket itself and raises only when not even
+that is possible. Calls that still pass three arguments fail with `ArgumentError`.
+
+⚠️ Watch for tickets titled `Unprocessable email` instead of the health check to notice processing
+failures, handle the `FailedEmail` records left from before the update with the rake tasks one last
+time, and drop the third argument from calls to `Channel::EmailParser#process`.
+
+**Related issue:** [#6507](https://github.com/zammad/zammad/issues/6507)
+
+### Indexes on name-like columns are no longer turned into `LOWER()` indexes
+
+**Who is affected?** Developers of custom packages, patches or add-ons whose migrations index a column
+named `name`, `login`, `locale` or `alias`, or ending in `name`.
+
+A core extension silently turned every index on such a column into a case-insensitive `LOWER(column)`
+expression index on PostgreSQL. It was removed, so `add_index`, `t.index` and `index: true` create the
+index the migration declares. A unique index created this way is case-sensitive, and queries comparing
+`LOWER(column)` cannot use it. Indexes that already exist on a system are not changed by the update;
+Zammad only adjusted its own.
+
+⚠️ Declare the expression where a package needs a case-insensitive index, e.g.
+`add_index :my_table, 'LOWER(name)', unique: true, name: 'index_my_table_on_name'`.
+
+**Related issue:** [#6450](https://github.com/zammad/zammad/issues/6450)
+
+### `String#utf8_encode` and `Object#to_utf8` were deprecated in favour of `TextEncoding.utf8_encode`
+
+**Who is affected?** Developers of third-party packages, patches or add-ons that call
+`String#utf8_encode`, `String#utf8_encode!` or `Object#to_utf8`.
+
+Encoding resolution moved out of `lib/core_ext/string.rb` into a dedicated class, `TextEncoding`,
+which takes the string as an argument: `string.utf8_encode(from: 'iso-8859-1')` became
+`TextEncoding.utf8_encode(string, from: 'iso-8859-1')`, and `object.to_utf8` became
+`TextEncoding.utf8_encode(object.to_s)`. `String` no longer requires the `rchardet` and `mail` gems.
+
+`String#utf8_encode` and `Object#to_utf8` still work and now emit a deprecation warning.
+`String#utf8_encode!` was removed without a deprecation period, since `TextEncoding.utf8_encode`
+never modifies its argument and always returns a new string.
+
+⚠️ Replace calls to `String#utf8_encode` and `Object#to_utf8` with `TextEncoding.utf8_encode`, and
+replace `String#utf8_encode!` with an assignment from it.
+
+**Related issue:** [#6371](https://github.com/zammad/zammad/issues/6371)
+
+### Import mode also enables maintenance mode
+
+**Who is affected?** Admins of instances that are left in import mode while users are expected to work
+in them.
+
+Import mode was never intended for productive environments. An instance running in import mode now
+automatically runs in maintenance mode as well: while the `import_mode` setting is enabled, every
+authenticated request of a user without the `admin.maintenance` permission is refused. REST and API
+requests get `403 Forbidden`, and GraphQL treats the session as logged out. This covers new logins,
+sessions that were already open, and API access via token or HTTP basic authentication alike. An
+impersonated session is only exempt when the administrator who switched into it holds
+`admin.maintenance`; this also applies to the classic maintenance mode.
+
+⚠️ Disable import mode before letting users work in the instance.
+
+**Related issue:** [#6237](https://github.com/zammad/zammad/issues/6237)
+
+### The knowledge base search index was switched from HTML-escaped text to plain text
+
+**Who is affected?** Admins of instances with Elasticsearch enabled that use the knowledge base, and
+integrations that call `POST /api/v1/knowledge_bases/search`.
+
+Knowledge base titles and answer bodies were written into the search index HTML-escaped, so a
+category named `Warranty & Returns` was indexed as `Warranty &amp; Returns`. The escape sequences
+were searchable in their own right: `amp`, `lt`, `gt` and `nbsp` matched content that contains no
+such word, and a search matching one of them, the wildcard `*` among them, highlighted it and left
+the sequence visible in the result list ([#6369](https://github.com/zammad/zammad/issues/6369)).
+Both texts are now indexed as plain text. Markup in a title is still dropped on its way into the
+index, and the title columns themselves keep what was written to them.
+
+The details returned by `POST /api/v1/knowledge_bases/search` changed with it: `title`, `body` and
+`subtitle` are now always HTML, with every character escaped and, when `highlight_enabled` is on,
+`<em>` marking the matched runs. Previously only a highlighted fragment was guaranteed to look like
+this. A detail without a match in its field came back the way its fallback produced it: HTML-escaped
+for the answer `body`, the category and knowledge base `title` and the `subtitle`, and as written
+for the answer `title`, with highlighting on or off.
+
+The `result` list no longer carries the `highlight` key of each hit. The raw fragments it held mark
+their matches with characters that only the `details` rendering above knows how to interpret.
+
+⚠️ Integrations that read the answer `title` as text have to decode it as HTML, like every other detail.
+
+⚠️ Rebuild the search index after the update: `zammad run rake zammad:searchindex:rebuild`
+
+**Related issue:** [#6399](https://github.com/zammad/zammad/issues/6399)
+
+### Deleting organizations via API requires the `admin.organization` permission
+
+**Who is affected?** Integrations that call `DELETE /api/v1/organizations/:id` with a token that only
+has the `ticket.agent` permission.
+
+The endpoint has historically been permitted for users with only the `ticket.agent` permission, which
+contradicted the API documentation. That behaviour was deprecated in Zammad 7.2: the endpoint now
+requires `admin.organization`, and agent tokens receive `403 Forbidden`.
+
+⚠️ Switch such integrations to an account with the `admin.organization` permission.
+
+**Related issue:** [#6315](https://github.com/zammad/zammad/issues/6315)
+
+## 7.2
 
 ### Settings naming a backend class accept only the backend they are made for
 

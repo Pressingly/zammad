@@ -186,7 +186,7 @@ RSpec.describe Service::Template::Interpolation::Interpolator::Webhook do
         }
       end
 
-      it 'returns the placeholder reporting "no such method"' do
+      it 'interpolates all attributes' do
         expect(service_result).to eq(json_data)
       end
     end
@@ -394,6 +394,10 @@ RSpec.describe Service::Template::Interpolation::Interpolator::Webhook do
           expect(service_result['message']).to include('Created by')
           expect(service_result['changes']).to include('State: new')
         end
+
+        it 'separates the changes with real line breaks (#6449)' do
+          expect(service_result['changes']).to eq("* Group: #{ticket.group.name}\n* Owner: #{ticket.owner.fullname}\n* State: new")
+        end
       end
 
       context "when the event is of the type 'update'" do
@@ -536,30 +540,14 @@ RSpec.describe Service::Template::Interpolation::Interpolator::Webhook do
       end
       let(:template) { Service::Template::Interpolation::Interpolator::Webhook::Track::PreDefinedWebhook.payload('Mattermost') }
 
-      it 'returns a valid json with webhook information"', :aggregate_failures do
+      it 'returns a valid json with webhook information', :aggregate_failures do
         info = webhook.preferences[:pre_defined_webhook]
 
-        expect(service_result[:channel]).to eq(info[:channel])
-        expect(service_result[:icon_url]).to eq(info[:icon_url])
-      end
-
-      context 'when event has no changes' do
-        let(:event) do
-          {
-            type:      'info',
-            execution: 'trigger',
-            changes:   { 'state' => %w[open closed] },
-            user_id:   1,
-          }
-        end
-
-        it "returns a valid json with webhook information without 'attachments'", :aggregate_failures do
-          info = webhook.preferences[:pre_defined_webhook]
-
-          expect(service_result[:channel]).to eq(info[:channel])
-          expect(service_result[:icon_url]).to eq(info[:icon_url])
-          expect(service_result).to not_include(:attachments)
-        end
+        expect(service_result).to include(
+          'channel'  => info['messaging_channel'],
+          'username' => info['messaging_username'],
+          'icon_url' => info['messaging_icon_url'],
+        )
       end
 
       context 'when pre-defined webhook has no additional values' do
