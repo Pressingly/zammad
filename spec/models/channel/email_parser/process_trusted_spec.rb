@@ -159,6 +159,31 @@ Some Text',
         {
           data:    'From: me@example.com
 To: customer@example.com
+Subject: some subject / with agent login in another case
+X-Zammad-Ticket-owner: AGENT1
+
+Some Text',
+          channel: {
+            trusted: true,
+          },
+          success: true,
+          result:  {
+            0 => {
+              state:    'new',
+              priority: '2 normal',
+              title:    'some subject / with agent login in another case',
+              owner:    User.find(1),
+            },
+            1 => {
+              sender:   'Customer',
+              type:     'email',
+              internal: false,
+            },
+          },
+        },
+        {
+          data:    'From: me@example.com
+To: customer@example.com
 Subject: some subject / with agent email
 X-Zammad-Ticket-owner: agent1@example.com
 
@@ -292,7 +317,7 @@ Some Text',
       it 'processes the secured content and keeps the original mail attributes' do
         customer_id_before = existing_ticket.customer_id
 
-        ticket, article, = Channel::EmailParser.new.process({ trusted: false }, mail, false)
+        ticket, article, = Channel::EmailParser.new.process({ trusted: false }, mail)
 
         # The secured content is processed, so the re-parse really happened.
         expect(article.body).to include('Secured body')
@@ -326,7 +351,7 @@ Some Text',
 
   def assert_process(files)
     files.each do |file|
-      result = Channel::EmailParser.new.process(file[:channel] || {}, file[:data], false)
+      result = Channel::EmailParser.new.process(file[:channel] || {}, file[:data])
 
       if file[:success]
         expect(result).to be_a(Array)

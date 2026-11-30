@@ -31,12 +31,20 @@ class FormUpdater::Updater::Ticket::Create < FormUpdater::Updater
     }
 
     customer_option = FormUpdater::ApplyValue::UserAutocomplete.resolve_option(meta.dig(:additional_data, 'customer_id'), current_user:)
+    customer_phone = meta.dig(:additional_data, 'customer_phone')
 
     if customer_option
       values['customer_id'] = customer_option[:value]
 
       result['customer_id'] ||= {}
       result['customer_id'][:options] = [customer_option]
+    elsif customer_phone.present?
+      # A create screen opened for a caller nobody knows yet: the number stands in
+      #   for the customer until the ticket is created or a user is picked.
+      values['customer_id'] = customer_phone
+
+      result['customer_id'] ||= {}
+      result['customer_id'][:options] = [{ value: customer_phone, label: customer_phone }]
     end
 
     values

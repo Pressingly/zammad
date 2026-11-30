@@ -80,9 +80,7 @@ RSpec.describe Gql::Subscriptions::MacrosUpdate, type: :graphql do
   context 'when authenticated as customer', authenticated_as: :customer do
     let(:customer) { create(:customer) }
 
-    it 'fails with forbidden error' do
-      expect(gql.result.error_type).to eq(Exceptions::Forbidden)
-    end
+    it_behaves_like 'graphql responds with forbidden'
 
     it 'does not deliver macro updates' do
       macro.update!(name: 'New Name', group_ids: [])

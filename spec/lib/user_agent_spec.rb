@@ -19,12 +19,24 @@ RSpec.describe UserAgent, :aggregate_failures do
     'localhost'
   end
 
+  # The ports of the Puma this spec starts. Dedicated ones: 3000 belongs to a
+  #   development stack and 3001 to Capybara's own server
+  #   (spec/support/capybara/driven_by.rb), which a full-suite run in random
+  #   order would collide with.
+  def http_port
+    ENV.fetch('ZAMMAD_TEST_WEB_PORT', 3010).to_i
+  end
+
+  def https_port
+    ENV.fetch('ZAMMAD_TEST_WEB_SSL_PORT', 3011).to_i
+  end
+
   def host
-    "http://#{base_host}:3000"
+    "http://#{base_host}:#{http_port}"
   end
 
   def ssl_host
-    "https://#{base_host}:3001"
+    "https://#{base_host}:#{https_port}"
   end
 
   def start_server(with_ssl: nil)
@@ -35,7 +47,7 @@ RSpec.describe UserAgent, :aggregate_failures do
       puma_host = "ssl://0.0.0.0?key=#{localhost_authority.key_path}&cert=#{localhost_authority.certificate_path}"
     end
 
-    port = with_ssl.present? ? 3001 : 3000
+    server_port = with_ssl.present? ? https_port : http_port
 
     @puma_thread = Thread.new do
       app = Rack::Builder.new do
@@ -44,7 +56,7 @@ RSpec.describe UserAgent, :aggregate_failures do
         end
       end.to_app
 
-      Rack::Handler::Puma.run app, Port: port, Host: puma_host do |s|
+      Rack::Handler::Puma.run app, Port: server_port, Host: puma_host do |s|
         @puma_server = s
       end
     end
@@ -696,6 +708,7 @@ RSpec.describe UserAgent, :aggregate_failures do
 
       before do
         allow(HostnameSafetyCheck).to receive(:validate!)
+        allow(HostnameSafetyCheck).to receive(:safe_addresses).and_return([])
       end
 
       context 'when safety validation is on' do
@@ -721,9 +734,13 @@ RSpec.describe UserAgent, :aggregate_failures do
 
           http_instance = instance_double(Net::HTTP).tap do |dbl|
             allow(dbl).to receive_messages(
+              :ipaddr           => resolved_ip,
+              :open_timeout     => 30,
               :open_timeout=    => nil,
               :read_timeout=    => nil,
               :set_debug_output => nil,
+              :start            => nil,
+              :started?         => false,
               :request          => nil,
               :proxy?           => false,
             )
@@ -735,7 +752,19 @@ RSpec.describe UserAgent, :aggregate_failures do
 
           described_class.get(url, {}, { validate_safety: true })
 
-          expect(http_instance).to have_received(:ipaddr=).with(resolved_ip)
+          expect(http_instance).to have_received(:ipaddr=).with(resolved_ip).at_least(:once)
+        end
+
+        it 'falls back to a safe address of the other family when the pinned IP is unreachable' do
+          # WebMock defers the socket to the first request by default, so start would never fail.
+          allow(WebMock).to receive(:net_http_connect_on_start?).and_return(true)
+          allow(HostnameSafetyCheck).to receive_messages(validate!: '2001:db8::1', safe_addresses: ['2001:db8::1', '203.0.113.10'])
+          allow(TCPSocket).to receive(:open).with('2001:db8::1', any_args).and_raise(Errno::ENETUNREACH)
+          allow(TCPSocket).to receive(:open).with('203.0.113.10', any_args).and_raise(StandardError)
+
+          described_class.get('http://localhost:3000/test', {}, { validate_safety: true })
+
+          expect(TCPSocket).to have_received(:open).with('203.0.113.10', any_args)
         end
 
         it 'connects to the pinned IP instead of re-resolving DNS' do
@@ -835,6 +864,10 @@ RSpec.describe UserAgent, :aggregate_failures do
 
   # Tests connectivity via a proxy.
   # Proxy is available in integration pipeline only.
+  #   A proxy also restricts which ports it will CONNECT to: the CI one permits
+  #   443, 8443 and 3001, so the pipeline pins ZAMMAD_TEST_WEB_SSL_PORT to 3001
+  #   for this job (see .gitlab/ci/test/rspec.yml). Set it accordingly when
+  #   running these examples against a proxy of your own.
   describe 'testing with proxy', integration: true, required_envs: %w[CI_PROXY_URL CI_PROXY_USER CI_PROXY_PASSWORD] do
     # Localhost does not work with proxy.
     # build works in Zammad integration pipeline only.
@@ -1067,6 +1100,168 @@ RSpec.describe UserAgent, :aggregate_failures do
         described_class.get('http://example.com')
 
         expect(Net::HTTP).not_to have_received(:Proxy)
+      end
+    end
+  end
+
+  describe '.connect_with_address_fallback' do
+    let(:hostname)      { 'dualstack.example.com' }
+    let(:http)          { Net::HTTP.new(hostname, 443) }
+    let(:total_timeout) { 30 }
+    let(:attempts)      { [] }
+    let(:unreachable)   { [] }
+    let(:connect_error) { Errno::ENETUNREACH }
+
+    let(:safe_addresses) { ['2001:db8::1', '203.0.113.10'] }
+    let(:open_timeouts)  { [] }
+
+    before do
+      http.ipaddr       = '2001:db8::1'
+      http.open_timeout = total_timeout
+
+      allow(HostnameSafetyCheck).to receive(:safe_addresses).with(hostname).and_return(safe_addresses)
+
+      allow(http).to receive(:start) do
+        attempts << http.ipaddr
+        open_timeouts << http.open_timeout
+        raise connect_error if unreachable.include?(http.ipaddr)
+
+        http
+      end
+    end
+
+    context 'when the pinned address is reachable' do
+      it 'connects to it' do
+        described_class.connect_with_address_fallback(http, hostname, nil, total_timeout)
+
+        expect(attempts).to eq(['2001:db8::1'])
+      end
+    end
+
+    context 'when the pinned address is unreachable' do
+      let(:unreachable) { ['2001:db8::1'] }
+
+      it 'connects to the next safe address' do
+        described_class.connect_with_address_fallback(http, hostname, nil, total_timeout)
+
+        expect(attempts).to eq(['2001:db8::1', '203.0.113.10'])
+      end
+
+      context 'when its address family is not supported' do
+        let(:connect_error) { Errno::EAFNOSUPPORT }
+
+        it 'connects to the next safe address' do
+          described_class.connect_with_address_fallback(http, hostname, nil, total_timeout)
+
+          expect(attempts).to eq(['2001:db8::1', '203.0.113.10'])
+        end
+      end
+    end
+
+    context 'when the hostname has several addresses per family' do
+      let(:safe_addresses) { ['2001:db8::1', '2001:db8::2', '203.0.113.10', '203.0.113.11'] }
+      let(:unreachable)    { ['2001:db8::1', '203.0.113.10'] }
+
+      it 'tries only the pinned address and one address of the other family, each with half of the time' do
+        expect { described_class.connect_with_address_fallback(http, hostname, nil, total_timeout) }
+          .to raise_error(Errno::ENETUNREACH)
+
+        expect(attempts).to eq(['2001:db8::1', '203.0.113.10'])
+        expect(open_timeouts.first).to be_within(0.5).of(total_timeout / 2.0)
+      end
+    end
+
+    context 'when the hostname has addresses of one family only' do
+      let(:safe_addresses) { ['2001:db8::1', '2001:db8::2', '2001:db8::3'] }
+      let(:unreachable)    { ['2001:db8::1'] }
+
+      it 'connects to another address of the same family' do
+        described_class.connect_with_address_fallback(http, hostname, nil, total_timeout)
+
+        expect(attempts).to eq(['2001:db8::1', '2001:db8::2'])
+      end
+    end
+
+    context 'when the hostname has no other safe address' do
+      let(:safe_addresses) { ['2001:db8::1'] }
+
+      it 'gives the pinned address the full open timeout' do
+        described_class.connect_with_address_fallback(http, hostname, nil, total_timeout)
+
+        expect(attempts).to eq(['2001:db8::1'])
+        expect(open_timeouts.first).to be_within(0.5).of(total_timeout)
+      end
+    end
+
+    # Open timeout and total timeout are equal, as with the webhook defaults.
+    context 'when the pinned address silently drops the connection' do
+      let(:total_timeout) { 1 }
+      let(:unreachable)   { ['2001:db8::1'] }
+
+      before do
+        allow(http).to receive(:start) do
+          attempts << http.ipaddr
+
+          if unreachable.include?(http.ipaddr)
+            sleep http.open_timeout
+            raise Net::OpenTimeout
+          end
+
+          http
+        end
+      end
+
+      it 'connects to the next safe address within the total timeout' do
+        Timeout.timeout(total_timeout) do
+          described_class.connect_with_address_fallback(http, hostname, nil, total_timeout)
+        end
+
+        expect(attempts).to eq(['2001:db8::1', '203.0.113.10'])
+      end
+
+      it 'restores the configured open timeout' do
+        described_class.connect_with_address_fallback(http, hostname, nil, total_timeout)
+
+        expect(http.open_timeout).to eq(total_timeout)
+      end
+    end
+
+    context 'when no address is reachable' do
+      let(:unreachable) { ['2001:db8::1', '203.0.113.10'] }
+
+      it 'raises the error and keeps the pinned address' do
+        expect { described_class.connect_with_address_fallback(http, hostname, nil, total_timeout) }
+          .to raise_error(Errno::ENETUNREACH)
+
+        expect(attempts).to eq(['2001:db8::1', '203.0.113.10'])
+        expect(http.ipaddr).to eq('2001:db8::1')
+      end
+    end
+
+    context 'when the session of a previous attempt is still started' do
+      before do
+        allow(http).to receive(:started?).and_return(true, false)
+        allow(http).to receive(:finish)
+      end
+
+      it 'finishes it before pinning an address' do
+        described_class.connect_with_address_fallback(http, hostname, nil, total_timeout)
+
+        expect(http).to have_received(:finish)
+        expect(attempts).to eq(['2001:db8::1'])
+      end
+    end
+
+    context 'when the connection fails for another reason' do
+      before do
+        allow(http).to receive(:start).and_raise(OpenSSL::SSL::SSLError)
+      end
+
+      it 'does not try other addresses' do
+        expect { described_class.connect_with_address_fallback(http, hostname, nil, total_timeout) }
+          .to raise_error(OpenSSL::SSL::SSLError)
+
+        expect(http).to have_received(:start).once
       end
     end
   end

@@ -213,9 +213,10 @@ Setting.create_if_not_exists(
   },
   state:       '',
   preferences: {
-    permission: ['admin.ticket'],
+    authentication: true,
+    permission:     ['admin.ticket'],
   },
-  frontend:    false
+  frontend:    true
 )
 Setting.create_if_not_exists(
   title:       __('Timezone'),
@@ -1110,6 +1111,33 @@ Setting.create_if_not_exists(
   state:       true,
   preferences: {
     prio:       5,
+    permission: ['admin.security'],
+  },
+  frontend:    true
+)
+
+Setting.create_if_not_exists(
+  title:       __('Automatic Third-party Login'),
+  name:        'third_party_login_auto_redirect',
+  area:        'Security::Base',
+  description: __('Redirect users from the login page directly to the third-party sign-in. Takes effect only if password login is disabled and exactly one third-party authentication is enabled.'),
+  options:     {
+    form: [
+      {
+        display: '',
+        null:    true,
+        name:    'third_party_login_auto_redirect',
+        tag:     'boolean',
+        options: {
+          true  => 'yes',
+          false => 'no',
+        },
+      },
+    ],
+  },
+  state:       false,
+  preferences: {
+    prio:       6,
     permission: ['admin.security'],
   },
   frontend:    true
@@ -3912,7 +3940,7 @@ Setting.create_if_not_exists(
   title:       __('Import Mode'),
   name:        'import_mode',
   area:        'Import::Base',
-  description: __('Puts Zammad into import mode (disables some triggers).'),
+  description: __('Puts Zammad into import mode. This disables some triggers and denies access to all users without the permission "admin.maintenance".'),
   options:     {
     form: [
       {
@@ -6236,6 +6264,78 @@ Setting.create_if_not_exists(
 )
 
 Setting.create_if_not_exists(
+  title:       __('Translation Service'),
+  name:        'content_translation_service',
+  area:        'Integration::Translation',
+  description: __('Defines if a translation service is configured.'),
+  options:     {},
+  state:       false,
+  preferences: {
+    authentication: true,
+    permission:     ['admin.integration'],
+    validations:    ['Setting::Validation::ContentTranslationService'],
+  },
+  frontend:    true,
+)
+
+Setting.create_if_not_exists(
+  title:       __('Translation Service Config'),
+  name:        'content_translation_service_config',
+  area:        'Integration::Translation',
+  description: __('Stores the translation service configuration.'),
+  options:     {},
+  state:       {},
+  preferences: {
+    authentication: true,
+    permission:     ['admin.integration'],
+    validations:    ['Setting::Validation::ContentTranslationServiceConfig'],
+  },
+  frontend:    false,
+)
+
+Setting.create_if_not_exists(
+  title:       __('Article Translation'),
+  name:        'content_translation_ticket_article',
+  area:        'Integration::Translation::TicketArticle',
+  description: __('Enable or disable the translation of ticket articles.'),
+  options:     {},
+  state:       false,
+  preferences: {
+    authentication: true,
+    permission:     ['admin.integration'],
+  },
+  frontend:    true,
+)
+
+Setting.create_if_not_exists(
+  title:       __('Automatic Article Translation'),
+  name:        'content_translation_ticket_article_auto',
+  area:        'Integration::Translation::TicketArticle',
+  description: __('Enable or disable the automatic translation of ticket articles when an agent opens a ticket.'),
+  options:     {},
+  state:       false,
+  preferences: {
+    authentication: true,
+    permission:     ['admin.integration'],
+  },
+  frontend:    true,
+)
+
+Setting.create_if_not_exists(
+  title:       __('Automatic Article Translation Roles'),
+  name:        'content_translation_ticket_article_auto_role_ids',
+  area:        'Integration::Translation::TicketArticle',
+  description: __('Defines which user roles automatic article translation applies to.'),
+  options:     {},
+  state:       [],
+  preferences: {
+    authentication: true,
+    permission:     ['admin.integration'],
+  },
+  frontend:    false,
+)
+
+Setting.create_if_not_exists(
   title:       __('Authentication via %s'),
   name:        'auth_sso',
   area:        'Security::ThirdPartyAuthentication',
@@ -6255,11 +6355,12 @@ Setting.create_if_not_exists(
     ],
   },
   preferences: {
-    controller:       'SettingsAreaSwitch',
-    sub:              ['auth_sso_trusted_ips'],
-    title_i18n:       [__('SSO')],
-    description_i18n: [__('SSO'), 'REMOTE_USER', 'HTTP_REMOTE_USER', 'X-Forwarded-User'],
-    permission:       ['admin.security'],
+    controller:             'SettingsAreaSwitch',
+    sub:                    ['auth_sso_trusted_ips'],
+    title_i18n:             [__('SSO')],
+    description_i18n:       [__('SSO'), 'REMOTE_USER', 'HTTP_REMOTE_USER', 'X-Forwarded-User'],
+    permission:             ['admin.security'],
+    online_service_disable: true,
   },
   state:       false,
   frontend:    true
@@ -6282,8 +6383,9 @@ Setting.create_if_not_exists(
     ],
   },
   preferences: {
-    permission:  ['admin.security'],
-    validations: ['Setting::Validation::SsoTrustedIps'],
+    permission:             ['admin.security'],
+    validations:            ['Setting::Validation::SsoTrustedIps'],
+    online_service_disable: true,
   },
   state:       '',
   frontend:    false
@@ -6483,6 +6585,146 @@ Setting.create_if_not_exists(
   preferences: {
     authentication: true,
     permission:     ['admin.checklist'],
+  },
+  state:       true,
+  frontend:    true
+)
+
+Setting.create_if_not_exists(
+  title:       __('Dashboard'),
+  name:        'dashboard',
+  area:        'Dashboard::Base',
+  description: __('Enable the dashboard.'),
+  options:     {},
+  preferences: {
+    authentication: true,
+    permission:     ['admin.dashboard'],
+  },
+  state:       true,
+  frontend:    true
+)
+
+Setting.create_if_not_exists(
+  title:       __('Dashboard activity stream'),
+  name:        'dashboard_activity_stream',
+  area:        'Dashboard::Base',
+  description: __('Enable the activity stream on the dashboard.'),
+  options:     {},
+  preferences: {
+    authentication: true,
+    permission:     ['admin.dashboard'],
+  },
+  state:       true,
+  frontend:    true
+)
+
+Setting.create_if_not_exists(
+  title:       __('Dashboard activity stream own activities'),
+  name:        'dashboard_activity_stream_own',
+  area:        'Dashboard::Base',
+  description: __('Show agents only their own activities in the activity stream.'),
+  options:     {},
+  preferences: {
+    authentication: true,
+    permission:     ['admin.dashboard'],
+  },
+  state:       false,
+  frontend:    true
+)
+
+Setting.create_if_not_exists(
+  title:       __('Dashboard first steps'),
+  name:        'dashboard_first_steps',
+  area:        'Dashboard::Base',
+  description: __('Enable the first steps tab on the dashboard.'),
+  options:     {},
+  preferences: {
+    authentication: true,
+    permission:     ['admin.dashboard'],
+  },
+  state:       true,
+  frontend:    true
+)
+
+Setting.create_if_not_exists(
+  title:       __('Dashboard waiting time widget'),
+  name:        'dashboard_stats_ticket_waiting_time',
+  area:        'Dashboard::Base',
+  description: __('Enable the waiting time widget on the dashboard.'),
+  options:     {},
+  preferences: {
+    authentication: true,
+    permission:     ['admin.dashboard'],
+  },
+  state:       true,
+  frontend:    true
+)
+
+Setting.create_if_not_exists(
+  title:       __('Dashboard mood widget'),
+  name:        'dashboard_stats_ticket_escalation',
+  area:        'Dashboard::Base',
+  description: __('Enable the mood widget on the dashboard.'),
+  options:     {},
+  preferences: {
+    authentication: true,
+    permission:     ['admin.dashboard'],
+  },
+  state:       true,
+  frontend:    true
+)
+
+Setting.create_if_not_exists(
+  title:       __('Dashboard channel distribution widget'),
+  name:        'dashboard_stats_ticket_channel_distribution',
+  area:        'Dashboard::Base',
+  description: __('Enable the channel distribution widget on the dashboard.'),
+  options:     {},
+  preferences: {
+    authentication: true,
+    permission:     ['admin.dashboard'],
+  },
+  state:       true,
+  frontend:    true
+)
+
+Setting.create_if_not_exists(
+  title:       __('Dashboard assigned tickets widget'),
+  name:        'dashboard_stats_ticket_load_measure',
+  area:        'Dashboard::Base',
+  description: __('Enable the assigned tickets widget on the dashboard.'),
+  options:     {},
+  preferences: {
+    authentication: true,
+    permission:     ['admin.dashboard'],
+  },
+  state:       true,
+  frontend:    true
+)
+
+Setting.create_if_not_exists(
+  title:       __('Dashboard tickets in process widget'),
+  name:        'dashboard_stats_ticket_in_process',
+  area:        'Dashboard::Base',
+  description: __('Enable the tickets in process widget on the dashboard.'),
+  options:     {},
+  preferences: {
+    authentication: true,
+    permission:     ['admin.dashboard'],
+  },
+  state:       true,
+  frontend:    true
+)
+
+Setting.create_if_not_exists(
+  title:       __('Dashboard reopening rate widget'),
+  name:        'dashboard_stats_ticket_reopen',
+  area:        'Dashboard::Base',
+  description: __('Enable the reopening rate widget on the dashboard.'),
+  options:     {},
+  preferences: {
+    authentication: true,
+    permission:     ['admin.dashboard'],
   },
   state:       true,
   frontend:    true
@@ -6691,6 +6933,32 @@ Setting.create_if_not_exists(
 )
 
 Setting.create_if_not_exists(
+  title:       __('MCP server'),
+  name:        'api_mcp_access',
+  area:        'API::Base',
+  description: __('Enable the MCP server, so that AI clients can use Zammad with personal access tokens.'),
+  options:     {
+    form: [
+      {
+        display: '',
+        null:    true,
+        name:    'api_mcp_access',
+        tag:     'boolean',
+        options: {
+          true  => 'yes',
+          false => 'no',
+        },
+      },
+    ],
+  },
+  state:       false,
+  preferences: {
+    permission: ['admin.api'],
+  },
+  frontend:    false,
+)
+
+Setting.create_if_not_exists(
   title:       __('Knowledge base self-hosted video servers'),
   name:        'kb_self_hosted_video_servers',
   area:        'Kb::Core',
@@ -6806,4 +7074,33 @@ Setting.create_if_not_exists(
   state:       '',
   preferences: { online_service_disable: true, permission: ['admin.package'] },
   frontend:    false,
+)
+
+web_push_vapid_key = WebPush.generate_key
+
+Setting.create_if_not_exists(
+  title:       __('Web Push VAPID Private Key'),
+  name:        'web_push_vapid_private_key',
+  area:        'Core::WebPush',
+  description: __('Defines the private key used to sign web push notifications.'),
+  options:     {},
+  state:       web_push_vapid_key.private_key,
+  preferences: {
+    permission: ['admin'],
+    protected:  true,
+  },
+  frontend:    false
+)
+Setting.create_if_not_exists(
+  title:       __('Web Push VAPID Public Key'),
+  name:        'web_push_vapid_public_key',
+  area:        'Core::WebPush',
+  description: __('Defines the public key browsers use to subscribe to web push notifications.'),
+  options:     {},
+  state:       web_push_vapid_key.public_key,
+  preferences: {
+    permission: ['admin'],
+    protected:  true,
+  },
+  frontend:    true
 )

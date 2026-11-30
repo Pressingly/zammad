@@ -416,7 +416,7 @@ class HtmlSanitizer
       end
 
       def cleanup_target(string, **options)
-        cleaned_string = string.utf8_encode(fallback: :read_as_sanitized_binary)
+        cleaned_string = TextEncoding.utf8_encode(string, fallback: :read_as_sanitized_binary)
         cleaned_string = cleaned_string.gsub(%r{[[:space:]]}, '') if !options[:keep_spaces]
         cleaned_string = cleaned_string.gsub(%r{\A[\u0000-\u0020]+|[\u0000-\u0020]+\z}, '')
                                        .delete("\t\n\r\u0000")

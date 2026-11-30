@@ -204,6 +204,61 @@ RSpec.describe 'Settings', type: :request do
       expect(json_response.find { it['name'] == 'user_lost_password' }['state_current']['value']).to be(true)
     end
 
+    # The key is only masked because it is spelled `api_key`, so a rename would leak it to every
+    # reader of this endpoint without anything else failing.
+    it 'masks the API key of the translation service but not its URL' do
+      url = 'https://translate.example.com'
+
+      stub_hostname_resolution(url)
+      stub_request(:get, "#{url}/languages")
+        .to_return(status: 200, body: [{ code: 'en' }].to_json, headers: { 'Content-Type' => 'application/json' })
+      stub_request(:post, "#{url}/translate")
+        .to_return(status: 200, body: { translatedText: 'Zammad' }.to_json, headers: { 'Content-Type' => 'application/json' })
+
+      Setting.set('content_translation_service_config', { 'provider' => 'libre_translate', 'url' => url, 'api_key' => 'secret-key' })
+
+      authenticated_as(admin)
+
+      setting = Setting.find_by(name: 'content_translation_service_config')
+      get "/api/v1/settings/#{setting.id}", params: {}, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response['state_current']['value']).to include(
+        'api_key' => SensitiveParamsHelper::SENSITIVE_MASK,
+        'url'     => url,
+      )
+
+      # The form sends the mask back unchanged, and the connection test now runs on what is
+      # unmasked - so a key that stayed masked would refuse every further save of this form.
+      params = {
+        id:            setting.id,
+        state_current: {
+          value: { 'provider' => 'libre_translate', 'url' => url, 'api_key' => SensitiveParamsHelper::SENSITIVE_MASK },
+        }
+      }
+      put "/api/v1/settings/#{setting.id}", params: params, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(Setting.get('content_translation_service_config')).to include('api_key' => 'secret-key')
+    end
+
+    it 'masks the API key of DeepL as well' do
+      stub_request(:post, 'https://api-free.deepl.com/v2/translate')
+        .to_return(status: 200, body: { translations: [{ text: 'Hallo' }] }.to_json, headers: { 'Content-Type' => 'application/json' })
+
+      Setting.set('content_translation_service_config', { 'provider' => 'deepl', 'api_key' => 'secret-key', 'tier' => 'free' })
+
+      authenticated_as(admin)
+
+      setting = Setting.find_by(name: 'content_translation_service_config')
+      get "/api/v1/settings/#{setting.id}", params: {}, as: :json
+
+      expect(json_response['state_current']['value']).to include(
+        'api_key' => SensitiveParamsHelper::SENSITIVE_MASK,
+        'tier'    => 'free',
+      )
+    end
+
     it 'does settings index with admin-api' do
 
       # index
@@ -330,24 +385,44 @@ RSpec.describe 'Settings', type: :request do
       expect(response).to have_http_status(:forbidden)
     end
 
-    it 'can not update protected setting' do
+    it 'can not update protected setting', :aggregate_failures do
       setting = Setting.find_by(name: 'application_secret')
       params = {
         id:    setting.id,
         state: 'Examaple'
       }
-      put "/api/v1/settings/#{setting.id}", params: params, as: :json
 
       authenticated_as(admin)
-      put "/api/v1/settings/#{setting.id}", params: {}, as: :json
+      expect { put "/api/v1/settings/#{setting.id}", params: params, as: :json }
+        .not_to change { setting.reload.state_current }
       expect(response).to have_http_status(:forbidden)
       expect(json_response['error']).to eq('Not authorized (setting is protected)!')
     end
 
+    context 'when the SSO setting is updated', authenticated_as: :admin do
+      let(:setting) { Setting.find_by(name: 'auth_sso') }
+
+      it 'updates the setting' do
+        expect { put "/api/v1/settings/#{setting.id}", params: { id: setting.id, state_current: { value: true } }, as: :json }
+          .to change { Setting.get('auth_sso') }.to(true)
+      end
+
+      context 'when running as an online service' do
+        before { Setting.set('system_online_service', true) }
+
+        it 'can not update the setting', :aggregate_failures do
+          expect { put "/api/v1/settings/#{setting.id}", params: { id: setting.id, state_current: { value: true } }, as: :json }
+            .not_to change { Setting.get('auth_sso') }
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+    end
+
     context 'when reset is used', authenticated_as: :admin do
-      it 'can not reset protected setting' do
+      it 'can not reset protected setting', :aggregate_failures do
         setting = Setting.find_by(name: 'application_secret')
-        post "/api/v1/settings/reset/#{setting.id}", params: {}, as: :json
+        expect { post "/api/v1/settings/reset/#{setting.id}", params: {}, as: :json }
+          .not_to change { setting.reload.state_current }
         expect(response).to have_http_status(:forbidden)
       end
 
@@ -362,6 +437,35 @@ RSpec.describe 'Settings', type: :request do
         expect(json_response).to be_a(Hash)
         expect(json_response['state_current']).to eq(setting[:state_initial])
       end
+    end
+  end
+
+  describe 'MCP server switch' do
+    let(:setting) { Setting.find_by(name: 'api_mcp_access') }
+    let(:admin_branding) do
+      role = create(:role)
+      role.permission_grant('admin.branding')
+
+      create(:admin_only, roles: [role])
+    end
+
+    def switch_on
+      put "/api/v1/settings/#{setting.id}", params: { state_current: { value: true } }, as: :json
+    end
+
+    it 'is changed with the API permission', authenticated_as: :admin_api do
+      expect { switch_on }.to change { Setting.get('api_mcp_access') }.from(false).to(true)
+      expect(response).to have_http_status(:ok)
+    end
+
+    it 'is not changed with another admin permission', authenticated_as: :admin_branding do
+      expect { switch_on }.not_to change { Setting.get('api_mcp_access') }
+      expect(response).to have_http_status(:forbidden)
+    end
+
+    it 'is not changed by an agent', authenticated_as: :agent do
+      expect { switch_on }.not_to change { Setting.get('api_mcp_access') }
+      expect(response).to have_http_status(:forbidden)
     end
   end
 

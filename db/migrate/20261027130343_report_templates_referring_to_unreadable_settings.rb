@@ -3,7 +3,7 @@
 # Names the admin-written templates, and the setting values, that refer to a setting templates no
 # longer resolve, so an admin can replace the placeholder before a recipient sees it rendered as a
 # missing object or dropped from a value.
-class ReportTemplatesReferringToUnreadableSettings < ActiveRecord::Migration[8.0]
+class ReportTemplatesReferringToUnreadableSettings < ActiveRecord::Migration[8.1]
   # A template is parsed as the renderer parses it, a setting value as Setting interpolates it.
   COMPILED_REFERENCE = %r{<%= c "([^"]+)"}
   VALUE_REFERENCE    = %r{\#\{config\.(.+?)\}}

@@ -24,7 +24,7 @@ module ApplicationCable
     end
 
     # Whether the connection may still be served as the user it was authenticated as. The user
-    #   stays attached for the connection's whole lifetime, so while maintenance mode is on, the
+    #   stays attached for the connection's whole lifetime, so while a maintenance mode is on, the
     #   session is verified again for every operation and every subscription update. A session that
     #   meanwhile authorizes somebody else does not count: that takes a new connection, as any login
     #   or logout does.

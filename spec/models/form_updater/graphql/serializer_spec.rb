@@ -36,7 +36,7 @@ RSpec.describe FormUpdater::Graphql::Serializer do
         user,
         %w[firstname],
         current_user:,
-        relations:    { organization: %w[name] }
+        relations: { organization: %w[name] }
       )
 
       expect(result['organization']).to include(

@@ -37,6 +37,12 @@ vi.mock('#desktop/composables/useOffsetBottomWithin.ts', () => ({
   useOffsetBottomWithin: () => titleLineBottom,
 }))
 
+// Scrolled past the point where the compact header takes over from the full one.
+const scrollPastFullHeader = () => {
+  measuredHeight.value = 100
+  scrollY.value = 500
+}
+
 const withChannelAlert = (
   overrides: Partial<typeof testOptionsTopBar> = {},
 ): typeof testOptionsTopBar => ({
@@ -178,6 +184,23 @@ describe('TicketDetailTopBar', () => {
     expect(view.queryByTestId('common-alert')).not.toBeInTheDocument()
     expect(view.getByTestId('ticket-detail-top-bar-clipped-details')).toBeInTheDocument()
     expect(view.getByTestId('ticket-detail-top-bar-full-details')).toBeInTheDocument()
+  })
+
+  it('closes an open menu popover when the compact header takes over', async () => {
+    const view = renderTicketDetailTopBar()
+
+    const fullHeader = view.getByTestId('ticket-detail-top-bar-full-details')
+
+    await view.events.click(within(fullHeader).getByRole('button', { name: 'Highlight options' }))
+
+    expect(view.getByText('Yellow'), 'popover of the full header is open').toBeInTheDocument()
+
+    scrollPastFullHeader()
+    await waitForNextTick()
+
+    // The popover is teleported to the body and anchored on the trigger of the header that is
+    // sliding away, so it would otherwise linger over the compact header taking its place.
+    expect(view.queryByText('Yellow')).not.toBeInTheDocument()
   })
 
   it('does not wrap the headers with a channel alert when the ticket is not editable', () => {

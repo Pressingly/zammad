@@ -28,20 +28,6 @@ vi.mock('@tiptap/pm/state', () => {
   }
 })
 
-vi.mock('prosemirror-model', () => {
-  return {
-    DOMSerializer: {
-      fromSchema: vi.fn(() => ({
-        serializeFragment: vi.fn(() => {
-          const fragment = document.createDocumentFragment()
-          fragment.textContent = 'selected text'
-          return fragment
-        }),
-      })),
-    },
-  }
-})
-
 describe('keyboard interactions', () => {
   it('can use arrows to traverse toolbar', async () => {
     const view = renderComponent(FieldEditorActionBar, {
@@ -177,7 +163,7 @@ describe('basic toolbar testing', () => {
 
     expect(view.getByIconName('text-modules')).toBeInTheDocument()
 
-    expect(view.getByLabelText('Insert text from knowledge base answer')).toBeInTheDocument()
+    expect(view.getByLabelText('Insert knowledge base answer')).toBeInTheDocument()
     expect(view.getByIconName('book')).toBeInTheDocument()
 
     expect(view.queryByRole('button', { name: 'Mention user' })).not.toBeInTheDocument()

@@ -1,11 +1,8 @@
 # Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/
 
 require 'rails_helper'
-require 'lib/import/factory_examples'
 
 RSpec.describe Import::OTRS::ArticleCustomerFactory do
-  it_behaves_like 'Import::Factory'
-
   describe '.skip?' do
     let(:record) { { 'SenderType' => 'customer', 'CreatedBy' => '1', 'From' => 'customer@example.com' } }
 

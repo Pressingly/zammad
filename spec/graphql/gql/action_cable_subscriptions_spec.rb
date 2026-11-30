@@ -3,14 +3,18 @@
 require 'rails_helper'
 
 RSpec.describe Gql::ActionCableSubscriptions, type: :graphql do
-  let(:unauthorized_tab) { build_mock_channel.tap { |c| c.connection = instance_double(ApplicationCable::Connection, still_authorized?: false) } }
-  let(:authorized_tab)   { build_mock_channel.tap { |c| c.connection = instance_double(ApplicationCable::Connection, still_authorized?: true) } }
+  let(:originating_tab) { build_mock_channel }
+  let(:other_tab)       { build_mock_channel }
 
-  def subscribe(channel, variables: {})
-    gql.execute(subscription, variables:, context: { channel: })
+  def subscribe(channel, browser_tab_id, variables: {})
+    gql.execute(subscription, variables:, context: { channel:, browser_tab_id: })
   end
 
-  context 'with a subscription evaluated for every subscriber and a subscriber that is no longer authorized', authenticated_as: :user do
+  def trigger_from_originating_tab(skip_subscriptions:, &)
+    Gql::SubscriptionOrigin.with(browser_tab_id: 'originating-tab', skip_subscriptions:, &)
+  end
+
+  context 'with a subscription evaluated for every subscriber', authenticated_as: :user do
     let(:user)    { create(:agent) }
     let(:taskbar) { create(:taskbar, user_id: user.id, app: 'desktop', key: 'key', state: {}) }
     let(:subscription) do
@@ -24,18 +28,95 @@ RSpec.describe Gql::ActionCableSubscriptions, type: :graphql do
     end
 
     before do
-      subscribe(unauthorized_tab, variables: { taskbarItemId: gql.id(taskbar) })
-      subscribe(authorized_tab, variables: { taskbarItemId: gql.id(taskbar) })
-
-      taskbar.update!(state: { 'dummy' => 'data' })
+      subscribe(originating_tab, 'originating-tab', variables: { taskbarItemId: gql.id(taskbar) })
+      subscribe(other_tab, 'other-tab', variables: { taskbarItemId: gql.id(taskbar) })
     end
 
-    it 'does not deliver the update to that subscriber' do
-      expect(unauthorized_tab.mock_broadcasted_messages).to be_empty
+    context 'when the originating tab skips it' do
+      before do
+        trigger_from_originating_tab(skip_subscriptions: %w[userCurrentTaskbarItemStateUpdates]) do
+          taskbar.update!(state: { 'dummy' => 'data' })
+        end
+      end
+
+      it 'does not deliver the update to the originating tab' do
+        expect(originating_tab.mock_broadcasted_messages).to be_empty
+      end
+
+      it 'delivers the update to other tabs' do
+        expect(other_tab.mock_broadcasted_first.data).to eq({ 'stateUpdateType' => 'changed' })
+      end
     end
 
-    it 'delivers the update to the other subscriber' do
-      expect(authorized_tab.mock_broadcasted_first.data).to eq({ 'stateUpdateType' => 'changed' })
+    context 'when the originating tab skips another subscription' do
+      before do
+        trigger_from_originating_tab(skip_subscriptions: %w[ticketUpdates]) do
+          taskbar.update!(state: { 'dummy' => 'data' })
+        end
+      end
+
+      it 'delivers the update to all tabs' do
+        expect([originating_tab, other_tab]).to all(have_attributes(mock_broadcasted_messages: be_one))
+      end
+    end
+
+    context 'when the change has no originating tab' do
+      before { taskbar.update!(state: { 'dummy' => 'data' }) }
+
+      it 'delivers the update to all tabs' do
+        expect([originating_tab, other_tab]).to all(have_attributes(mock_broadcasted_messages: be_one))
+      end
+    end
+
+    context 'when the connection of a tab is no longer authorized' do
+      before do
+        originating_tab.connection = instance_double(ApplicationCable::Connection, still_authorized?: false)
+        other_tab.connection       = instance_double(ApplicationCable::Connection, still_authorized?: true)
+
+        taskbar.update!(state: { 'dummy' => 'data' })
+      end
+
+      it 'does not deliver the update to that tab' do
+        expect(originating_tab.mock_broadcasted_messages).to be_empty
+      end
+
+      it 'delivers the update to the other tab' do
+        expect(other_tab.mock_broadcasted_first.data).to eq({ 'stateUpdateType' => 'changed' })
+      end
+    end
+  end
+
+  context 'with a subscription evaluated once for all subscribers' do
+    let(:subscription) do
+      <<~QUERY
+        subscription pushMessages {
+          pushMessages {
+            title
+          }
+        }
+      QUERY
+    end
+
+    before do
+      Gql::ZammadSchema.subscriptions = described_class.new(
+        action_cable: ZammadSpecSupportGraphql::MockActionCable, action_cable_coder: ActiveSupport::JSON, schema: Gql::ZammadSchema,
+        broadcast: true, default_broadcastable: false
+      )
+
+      subscribe(originating_tab, 'originating-tab')
+      subscribe(other_tab, 'other-tab')
+
+      trigger_from_originating_tab(skip_subscriptions: %w[pushMessages]) do
+        Gql::Subscriptions::PushMessages.trigger({ title: 'Attention', text: 'Maintenance' })
+      end
+    end
+
+    it 'does not deliver the update to the originating tab' do
+      expect(originating_tab.mock_broadcasted_messages).to be_empty
+    end
+
+    it 'delivers the update to other tabs' do
+      expect(other_tab.mock_broadcasted_first.data).to eq({ 'title' => 'Attention' })
     end
   end
 
@@ -57,14 +138,17 @@ RSpec.describe Gql::ActionCableSubscriptions, type: :graphql do
     end
 
     before do
-      subscribe(unauthorized_tab)
-      subscribe(authorized_tab)
+      originating_tab.connection = instance_double(ApplicationCable::Connection, still_authorized?: false)
+      other_tab.connection       = instance_double(ApplicationCable::Connection, still_authorized?: true)
+
+      subscribe(originating_tab, 'originating-tab')
+      subscribe(other_tab, 'other-tab')
 
       Setting.set('maintenance_mode', true)
     end
 
     it 'delivers the update to every subscriber' do
-      expect([unauthorized_tab, authorized_tab]).to all(
+      expect([originating_tab, other_tab]).to all(
         have_attributes(mock_broadcasted_first: have_attributes(data: { 'setting' => { 'key' => 'maintenance_mode', 'value' => true } }))
       )
     end
@@ -79,11 +163,11 @@ RSpec.describe Gql::ActionCableSubscriptions, type: :graphql do
       before { setting.save }
 
       it 'does not deliver it to the unauthorized subscriber' do
-        expect(unauthorized_tab.mock_broadcasted_messages.map { |message| message.dig(:result, 'data', 'configUpdates', 'setting', 'key') }).not_to include('broadcast_test')
+        expect(originating_tab.mock_broadcasted_messages.map { |message| message.dig(:result, 'data', 'configUpdates', 'setting', 'key') }).not_to include('broadcast_test')
       end
 
       it 'delivers it to the authorized subscriber' do
-        expect(authorized_tab.mock_broadcasted_messages.map { |message| message.dig(:result, 'data', 'configUpdates', 'setting', 'key') }).to include('broadcast_test')
+        expect(other_tab.mock_broadcasted_messages.map { |message| message.dig(:result, 'data', 'configUpdates', 'setting', 'key') }).to include('broadcast_test')
       end
     end
   end
@@ -105,36 +189,19 @@ RSpec.describe Gql::ActionCableSubscriptions, type: :graphql do
         broadcast: true, default_broadcastable: false
       )
 
-      subscribe(authorized_tab)
-      subscribe(unauthorized_tab)
+      originating_tab.connection = instance_double(ApplicationCable::Connection, still_authorized?: false)
+      other_tab.connection       = instance_double(ApplicationCable::Connection, still_authorized?: true)
+
+      subscribe(originating_tab, 'originating-tab')
+      subscribe(other_tab, 'other-tab')
+
+      Gql::Subscriptions::PushMessages.trigger({ title: 'Attention', text: 'Maintenance' })
     end
 
     it 'delivers the update to every subscriber' do
-      Gql::Subscriptions::PushMessages.trigger({ title: 'Attention', text: 'Maintenance' })
-
-      expect([unauthorized_tab, authorized_tab]).to all(
+      expect([originating_tab, other_tab]).to all(
         have_attributes(mock_broadcasted_first: have_attributes(data: { 'title' => 'Attention' }))
       )
-    end
-
-    # No subscription evaluated once requires authentication yet, so one is simulated: its update is
-    #   computed for the first subscriber only and must not reach the others as is.
-    context 'when the subscription requires authentication', authenticated_as: :agent do
-      let(:agent) { create(:agent) }
-
-      before do
-        allow(Gql::Subscriptions::PushMessages).to receive(:require_authentication).and_return(true)
-
-        Gql::Subscriptions::PushMessages.trigger({ title: 'Attention', text: 'Maintenance' })
-      end
-
-      it 'does not deliver the update to the unauthorized subscriber' do
-        expect(unauthorized_tab.mock_broadcasted_messages).to be_empty
-      end
-
-      it 'delivers the update to the authorized subscriber' do
-        expect(authorized_tab.mock_broadcasted_first.data).to eq({ 'title' => 'Attention' })
-      end
     end
   end
 end
