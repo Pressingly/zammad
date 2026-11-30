@@ -267,6 +267,36 @@ RSpec.describe 'Sessions endpoints', type: :request do
     end
   end
 
+  describe 'session ping' do
+    let(:password)    { SecureRandom.urlsafe_base64(20) }
+    let(:agent)       { create(:agent, password: password) }
+    let(:fingerprint) { SecureRandom.urlsafe_base64(40) }
+
+    def sign_in
+      post '/api/v1/signin', params: { fingerprint:, username: agent.login, password: }, as: :json
+    end
+
+    it 'stores no ping in an anonymous session' do
+      get '/api/v1/signshow', as: :json
+
+      expect(session[:ping]).to be_nil
+    end
+
+    it 'stores a ping when the user signs in' do
+      sign_in
+
+      expect(session[:ping]).to be_present
+    end
+
+    it 'refreshes the ping of a signed-in session' do
+      sign_in
+      travel 1.minute
+      get '/api/v1/signshow', params: { fingerprint: }, as: :json
+
+      expect(session[:ping]).to eq(Time.zone.now.iso8601)
+    end
+  end
+
   describe 'GET /auth/sso (single sign-on)' do
 
     before do
@@ -282,7 +312,7 @@ RSpec.describe 'Sessions endpoints', type: :request do
       let(:headers) { { 'X-Forwarded-User' => login } }
       let(:login)   { User.last.login }
 
-      it 'returns a new user-session response' do
+      it 'returns forbidden response' do
         get '/auth/sso', as: :json, headers: headers
 
         expect(response).to have_http_status(:forbidden)
@@ -327,9 +357,7 @@ RSpec.describe 'Sessions endpoints', type: :request do
       let(:user) { create(:agent) }
       let(:login) { user.login }
 
-      context 'in Maintenance Mode' do
-        before { Setting.set('maintenance_mode', true) }
-
+      shared_examples 'refusing the login with 403 Forbidden' do
         context 'in "REMOTE_USER" request env var' do
           let(:env) { { 'REMOTE_USER' => login } }
 
@@ -362,6 +390,23 @@ RSpec.describe 'Sessions endpoints', type: :request do
             expect(json_response).to include('error' => 'Maintenance mode enabled!')
           end
         end
+      end
+
+      context 'in Maintenance Mode' do
+        before { Setting.set('maintenance_mode', true) }
+
+        include_examples 'refusing the login with 403 Forbidden'
+
+        it 'does not update the last login' do
+          expect { get '/auth/sso', as: :json, headers: { 'X-Forwarded-User' => login } }
+            .not_to change { user.reload.last_login }
+        end
+      end
+
+      context 'in Import Mode' do
+        before { Setting.set('import_mode', true) }
+
+        include_examples 'refusing the login with 403 Forbidden'
       end
 
       context 'in "REMOTE_USER" request env var' do
@@ -405,6 +450,78 @@ RSpec.describe 'Sessions endpoints', type: :request do
 
         it 'sets the :user_id session parameter on the client' do
           expect { get '/auth/sso', as: :json, headers: headers }
+            .to change { request&.session&.fetch(:user_id) }.to(user.id)
+        end
+
+        it 'updates the last login' do
+          freeze_time
+
+          expect { get '/auth/sso', as: :json, headers: headers }
+            .to change { user.reload.last_login }.from(nil).to(Time.zone.now)
+        end
+
+        context 'with failed logins before' do
+          let(:user) { create(:agent, login_failed: 2) }
+
+          it 'resets the failed logins' do
+            expect { get '/auth/sso', as: :json, headers: headers }
+              .to change { user.reload.login_failed }.from(2).to(0)
+          end
+        end
+      end
+    end
+
+    context 'with multiple user logins' do
+      let(:user)       { create(:agent) }
+      let(:other_user) { create(:agent) }
+
+      shared_examples 'refusing the login with 401 Unauthorized' do
+        it 'returns 401 Unauthorized' do
+          get '/auth/sso', as: :json, headers: headers, env: env
+
+          expect(response).to have_http_status(:unauthorized)
+          expect(json_response).to include('error' => 'The SSO environment variables and headers contain different user logins.')
+        end
+
+        it 'does not set the :user_id session parameter' do
+          expect { get '/auth/sso', as: :json, headers: headers, env: env }
+            .not_to change { request&.session&.fetch(:user_id, nil) }
+        end
+      end
+
+      context 'when "X-Forwarded-User" header and "HTTP_REMOTE_USER" request env var differ' do
+        let(:headers) { { 'X-Forwarded-User' => user.login } }
+        let(:env)     { { 'HTTP_REMOTE_USER' => other_user.login } }
+
+        include_examples 'refusing the login with 401 Unauthorized'
+      end
+
+      context 'when "X-Forwarded-User" header and "REMOTE_USER" request env var differ' do
+        let(:headers) { { 'X-Forwarded-User' => user.login } }
+        let(:env)     { { 'REMOTE_USER' => other_user.login } }
+
+        include_examples 'refusing the login with 401 Unauthorized'
+      end
+
+      context 'when "REMOTE_USER" and "HTTP_REMOTE_USER" request env vars differ' do
+        let(:headers) { {} }
+        let(:env)     { { 'REMOTE_USER' => user.login, 'HTTP_REMOTE_USER' => other_user.login } }
+
+        include_examples 'refusing the login with 401 Unauthorized'
+      end
+
+      context 'when all sources contain the same login' do
+        let(:headers) { { 'X-Forwarded-User' => user.login } }
+        let(:env)     { { 'REMOTE_USER' => user.login, 'HTTP_REMOTE_USER' => user.login.upcase } }
+
+        it 'returns a new user-session response' do
+          get '/auth/sso', as: :json, headers: headers, env: env
+
+          expect(response).to redirect_to('/#')
+        end
+
+        it 'sets the :user_id session parameter' do
+          expect { get '/auth/sso', as: :json, headers: headers, env: env }
             .to change { request&.session&.fetch(:user_id) }.to(user.id)
         end
       end
@@ -595,6 +712,52 @@ RSpec.describe 'Sessions endpoints', type: :request do
       it 'falls back to the SessionHelper.cleanup_expired cap' do
         expect { get '/auth/github/callback' }
           .to change { request && request.env['rack.session.options'][:expire_after] }.to(SessionHelper::MAX_SESSION_LIFETIME)
+      end
+    end
+
+    # The cookie expiry is refreshed on every request, so an actively used session keeps its cookie
+    # alive together with the ping-based server-side timeout instead of expiring a fixed time after
+    # login. See https://github.com/zammad/zammad/issues/6495
+    context 'with a follow-up request after the login' do
+      before do
+        Setting.set('session_timeout', { 'default' => '0', 'ticket.agent' => 1.week.seconds.to_s })
+        get '/auth/github/callback'
+      end
+
+      it 'refreshes the browser cookie lifetime' do
+        get '/api/v1/signshow', params: { fingerprint: 'fingerprint-6495' }, as: :json
+
+        expect(request.env['rack.session.options'][:expire_after]).to eq(1.week)
+      end
+
+      it 'sends the refreshed cookie to the browser' do
+        get '/api/v1/signshow', params: { fingerprint: 'fingerprint-6495' }, as: :json
+
+        expect(response.headers['Set-Cookie']).to include('expires=')
+      end
+
+      it 'looks up the session timeout only once' do
+        allow(SessionTimeoutJob::Session).to receive(:timeout_for).and_call_original
+
+        get '/api/v1/signshow', params: { fingerprint: 'fingerprint-6495' }, as: :json
+        get '/api/v1/signshow', params: { fingerprint: 'fingerprint-6495' }, as: :json
+
+        expect(SessionTimeoutJob::Session).not_to have_received(:timeout_for)
+      end
+    end
+
+    context 'with a follow-up request after a password login' do
+      let(:user) { create(:agent, password: 'dummy') }
+
+      before do
+        Setting.set('session_timeout', { 'default' => '0', 'ticket.agent' => 1.week.seconds.to_s })
+        post '/api/v1/signin', params: { username: user.login, password: 'dummy' }, as: :json
+      end
+
+      it 'leaves the browser cookie session-only' do
+        get '/api/v1/signshow', params: { fingerprint: 'fingerprint-6495' }, as: :json
+
+        expect(request.env['rack.session.options'][:expire_after]).to be_nil
       end
     end
   end

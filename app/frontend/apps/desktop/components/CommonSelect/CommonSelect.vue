@@ -99,7 +99,7 @@ let inputElementBounds: UseElementBoundingReturn
 let windowHeight: Ref<number>
 
 const hasDirectionUp = computed(() => {
-  if (!inputElementBounds || !windowHeight) return false
+  if (!inputElementBounds) return false
   return inputElementBounds.y.value > windowHeight.value / 2
 })
 
@@ -491,7 +491,7 @@ const goToChildPage = ({ option, noFocus }: { option: AutoCompleteOption; noFocu
                   />
                 </div>
 
-                <div v-else-if="isLoading" class="px-2.5 py-2.5">
+                <div v-else-if="isLoading" class="p-2.5">
                   <CommonLoader class="w-full" size="small" loading />
                 </div>
                 <CommonSelectItem
