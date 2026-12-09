@@ -1,0 +1,64 @@
+name: Set up CI dependencies
+description: Restores Node.js, pnpm, Ruby and the gem bundle; with build set, installs what is missing and saves it for the other jobs.
+
+inputs:
+  build:
+    description: Install and cache Ruby and the gem bundle when the cache misses. Only the deps job sets this.
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Install pnpm
+      uses: pnpm/action-setup@v6
+    - name: Use Node.js 26
+      uses: actions/setup-node@v7
+      with:
+        node-version: 26
+        cache: 'pnpm'
+    - name: Read Ruby version
+      id: ruby-version
+      shell: bash
+      run: echo "version=$(cat .ruby-version)" >> "$GITHUB_OUTPUT"
+    - name: Restore Ruby
+      id: cache-ruby
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          /usr/local/rvm/rubies/ruby-${{ steps.ruby-version.outputs.version }}
+          /usr/local/rvm/gems/ruby-${{ steps.ruby-version.outputs.version }}*
+          /usr/local/rvm/wrappers/ruby-${{ steps.ruby-version.outputs.version }}*
+          /usr/local/rvm/environments/ruby-${{ steps.ruby-version.outputs.version }}*
+        key: ${{ runner.os }}-ruby-${{ env.CI_IMAGE_DIGEST }}-${{ steps.ruby-version.outputs.version }}
+        fail-on-cache-miss: ${{ inputs.build != 'true' }}
+    - name: Install Ruby
+      if: inputs.build == 'true' && steps.cache-ruby.outputs.cache-hit != 'true'
+      shell: bash
+      run: bash -c 'source /etc/profile.d/rvm.sh && mkdir -p "$rvm_path/src" && rvm install "$(cat .ruby-version)"'
+    - name: Save Ruby
+      if: inputs.build == 'true' && steps.cache-ruby.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          /usr/local/rvm/rubies/ruby-${{ steps.ruby-version.outputs.version }}
+          /usr/local/rvm/gems/ruby-${{ steps.ruby-version.outputs.version }}*
+          /usr/local/rvm/wrappers/ruby-${{ steps.ruby-version.outputs.version }}*
+          /usr/local/rvm/environments/ruby-${{ steps.ruby-version.outputs.version }}*
+        key: ${{ steps.cache-ruby.outputs.cache-primary-key }}
+    - name: Restore Rubygems
+      id: cache-bundler
+      uses: actions/cache/restore@v6
+      with:
+        path: vendor/bundle
+        key: ${{ runner.os }}-cache-bundler-${{ env.CI_IMAGE_DIGEST }}-${{ hashFiles('.ruby-version', 'Gemfile.lock') }}
+        fail-on-cache-miss: ${{ inputs.build != 'true' }}
+    - name: Install Rubygems
+      if: inputs.build == 'true' && steps.cache-bundler.outputs.cache-hit != 'true'
+      shell: bash
+      run: .github/workflows/ci/deps.sh
+    - name: Save Rubygems
+      if: inputs.build == 'true' && steps.cache-bundler.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: vendor/bundle
+        key: ${{ steps.cache-bundler.outputs.cache-primary-key }}

@@ -10,10 +10,3 @@ source .gitlab/environment.env
 
 echo "Checking assets generation…"
 bundle exec rake assets:precompile
-
-echo "Running front end tests…"
-pnpm test
-
-echo "Running basic rspec tests…"
-bundle exec rake zammad:db:init
-bundle exec rspec --exclude-pattern "spec/system/**/*_spec.rb" -t ~searchindex -t ~integration -t ~required_envs
