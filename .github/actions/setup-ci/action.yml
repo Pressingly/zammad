@@ -1,5 +1,5 @@
 name: Set up CI dependencies
-description: Restores Node.js, pnpm, Ruby and the gem bundle; with build set, installs what is missing and saves it for the other jobs.
+description: Restores Node.js, pnpm, Ruby and the gem bundle; with build set, installs what is missing, saves it for the other jobs and fails if the save did not land.
 
 inputs:
   build:
@@ -45,6 +45,18 @@ runs:
           /usr/local/rvm/wrappers/ruby-${{ steps.ruby-version.outputs.version }}*
           /usr/local/rvm/environments/ruby-${{ steps.ruby-version.outputs.version }}*
         key: ${{ steps.cache-ruby.outputs.cache-primary-key }}
+    - name: Verify Ruby cache
+      if: inputs.build == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          /usr/local/rvm/rubies/ruby-${{ steps.ruby-version.outputs.version }}
+          /usr/local/rvm/gems/ruby-${{ steps.ruby-version.outputs.version }}*
+          /usr/local/rvm/wrappers/ruby-${{ steps.ruby-version.outputs.version }}*
+          /usr/local/rvm/environments/ruby-${{ steps.ruby-version.outputs.version }}*
+        key: ${{ steps.cache-ruby.outputs.cache-primary-key }}
+        lookup-only: true
+        fail-on-cache-miss: true
     - name: Restore Rubygems
       id: cache-bundler
       uses: actions/cache/restore@v6
@@ -62,3 +74,11 @@ runs:
       with:
         path: vendor/bundle
         key: ${{ steps.cache-bundler.outputs.cache-primary-key }}
+    - name: Verify Rubygems cache
+      if: inputs.build == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: vendor/bundle
+        key: ${{ steps.cache-bundler.outputs.cache-primary-key }}
+        lookup-only: true
+        fail-on-cache-miss: true
