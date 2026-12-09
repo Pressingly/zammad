@@ -66,6 +66,21 @@ RSpec.describe Whatsapp::Webhook::Configuration do
       end
     end
 
+    context 'when hub.verify_token is missing' do
+      it 'raises VerificationError' do
+        options.delete(:'hub.verify_token')
+        expect { described_class.new(options:).verify! }.to raise_error(described_class::VerificationError)
+      end
+    end
+
+    context 'when the channel has no verify_token and none is sent' do
+      it 'raises VerificationError' do
+        channel.update!(options: channel.options.except('verify_token'))
+        options.delete(:'hub.verify_token')
+        expect { described_class.new(options:).verify! }.to raise_error(described_class::VerificationError)
+      end
+    end
+
     context 'when all options are valid' do
       it 'returns hub.challenge' do
         expect(described_class.new(options:).verify!).to eq(options[:'hub.challenge'])
