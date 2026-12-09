@@ -42,6 +42,6 @@ class ChannelsWhatsappController < ApplicationController
   private
 
   def log_request
-    Rails.logger.error "WhatsApp Webhook: #{request.method} #{request.path} (#{request.raw_post.bytesize} bytes)"
+    Rails.logger.error "WhatsApp Webhook: #{request.method} #{request.path} (#{request.raw_post.to_s.bytesize} bytes)"
   end
 end
