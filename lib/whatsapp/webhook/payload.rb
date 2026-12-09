@@ -7,10 +7,7 @@ module Whatsapp::Webhook
 
     def initialize(json:, uuid:, signature:)
       channel = find_channel!(uuid)
-      secret = channel.options[:app_secret]
-
-      digest = OpenSSL::Digest.new('sha256')
-      raise ValidationError if OpenSSL::HMAC.hexdigest(digest, secret, json) != signature
+      raise ValidationError if !valid_signature?(channel.options[:app_secret], json, signature)
 
       @channel = channel
       @data = JSON.parse(json).deep_symbolize_keys
@@ -33,6 +30,13 @@ module Whatsapp::Webhook
     end
 
     private
+
+    def valid_signature?(secret, json, signature)
+      return false if secret.blank? || signature.blank?
+
+      expected = OpenSSL::HMAC.hexdigest(OpenSSL::Digest.new('sha256'), secret, json)
+      ActiveSupport::SecurityUtils.secure_compare(expected, signature.to_s)
+    end
 
     def process_message
       if message_error?

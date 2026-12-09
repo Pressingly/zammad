@@ -16,7 +16,7 @@ class ChannelsWhatsappController < ApplicationController
   end
 
   def perform_webhook
-    signature = request.headers['X-Hub-Signature-256'].sub('sha256=', '')
+    signature = request.headers['X-Hub-Signature-256'].to_s.delete_prefix('sha256=')
     uuid      = params[:callback_url_uuid]
     json      = request.raw_post
 
@@ -42,9 +42,6 @@ class ChannelsWhatsappController < ApplicationController
   private
 
   def log_request
-    Rails.logger.error "WhatsApp Webhook: #{request.method} #{request.url}"
-    Rails.logger.error "WhatsApp Webhook: Headers: #{request.headers.inspect}"
-    Rails.logger.error "WhatsApp Webhook: Params: #{params.inspect}"
-    Rails.logger.error "WhatsApp Webhook: Payload: #{request.raw_post}"
+    Rails.logger.error "WhatsApp Webhook: #{request.method} #{request.path} (#{request.content_length.to_i} bytes)"
   end
 end
