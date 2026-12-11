@@ -6,8 +6,34 @@ on:
     # Run every on Friday to ensure everything works as expected.
     - cron:  '0 6 * * 5'
 
+env:
+  RAILS_ENV: test
+  CI_IMAGE_DIGEST: sha256:171517ba26865093c88b5a9d54edd3060e1e6466bad4058e9f2def6e1b55eca3
+  Z_LOCALES: "en-us:de-de"
+  TZ: 'Europe/London'
+  REDIS_URL: redis://redis:6379
+  # The rspec slices run without compiled assets, like upstream's; the assets job checks the build.
+  CI_SKIP_ASSETS_PRECOMPILE: 'true'
+  # Avoid unnecessary DB resets.
+  CI_SKIP_DB_RESET: 'true'
+
 jobs:
-  CI:
+  deps:
+    runs-on: ubuntu-latest
+    container:
+      image: zammad/zammad-ci@sha256:171517ba26865093c88b5a9d54edd3060e1e6466bad4058e9f2def6e1b55eca3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci
+        with:
+          build: 'true'
+      - name: Install Node.js packages
+        run: pnpm install
+
+  lint:
+    needs: deps
     runs-on: ubuntu-latest
     container:
       image: zammad/zammad-ci@sha256:171517ba26865093c88b5a9d54edd3060e1e6466bad4058e9f2def6e1b55eca3
@@ -19,35 +45,14 @@ jobs:
           POSTGRES_PASSWORD: zammad
       redis:
         image: redis:6
-    env:
-      RAILS_ENV: test
-      Z_LOCALES: "en-us:de-de"
-      TZ: 'Europe/London'
-      REDIS_URL: redis://redis:6379
-      # Compile assets only once.
-      CI_SKIP_ASSETS_PRECOMPILE: 'true'
-      # Avoid unnecessary DB resets.
-      CI_SKIP_DB_RESET: 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-      - name: Use Node.js 26
-        uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: 'pnpm'
-      - name: Cache Rubygems
-        id: cache-bundler
-        uses: actions/cache@v6
-        with:
-          path: vendor/bundle
-          key: ${{ runner.os }}-cache-bundler-${{ hashFiles('Gemfile.lock') }}
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci
       - name: Pre
         run: .github/workflows/ci/pre.sh
       - name: Cache ESLint
-        id: cache-eslint
         uses: actions/cache@v6
         with:
           path: tmp/cache/.eslintcache.js
@@ -63,5 +68,91 @@ jobs:
             #node_modules
             #**/node_modules
             #vendor
-      - name: Test
-        run: .github/workflows/ci/test.sh
+
+  assets:
+    needs: deps
+    runs-on: ubuntu-latest
+    container:
+      image: zammad/zammad-ci@sha256:171517ba26865093c88b5a9d54edd3060e1e6466bad4058e9f2def6e1b55eca3
+    services:
+      postgresql:
+        image: postgres:18
+        env:
+          POSTGRES_USER: zammad
+          POSTGRES_PASSWORD: zammad
+      redis:
+        image: redis:6
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci
+      - name: Pre
+        run: .github/workflows/ci/pre.sh
+      - name: Assets
+        run: .github/workflows/ci/assets.sh
+
+  frontend:
+    needs: deps
+    runs-on: ubuntu-latest
+    container:
+      image: zammad/zammad-ci@sha256:171517ba26865093c88b5a9d54edd3060e1e6466bad4058e9f2def6e1b55eca3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+      - name: Use Node.js 26
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: 'pnpm'
+      - name: Frontend tests
+        run: .github/workflows/ci/frontend.sh
+
+  rspec:
+    needs: deps
+    runs-on: ubuntu-latest
+    container:
+      image: zammad/zammad-ci@sha256:171517ba26865093c88b5a9d54edd3060e1e6466bad4058e9f2def6e1b55eca3
+    services:
+      postgresql:
+        image: postgres:18
+        env:
+          POSTGRES_USER: zammad
+          POSTGRES_PASSWORD: zammad
+      redis:
+        image: redis:6
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2, 3, 4, 5, 6, 7, 8]
+    name: rspec (${{ matrix.slice }}/${{ strategy.job-total }})
+    env:
+      # Read by spec/rspec_extensions.rb, which spreads the spec files over the slices by
+      #   their runtimes in .gitlab/ci/timings/rspec.yml.
+      CI_NODE_INDEX: ${{ matrix.slice }}
+      CI_NODE_TOTAL: ${{ strategy.job-total }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up dependencies
+        uses: ./.github/actions/setup-ci
+      - name: Pre
+        run: .github/workflows/ci/pre.sh
+      - name: RSpec
+        run: .github/workflows/ci/rspec.sh
+
+  CI:
+    if: always()
+    needs: [deps, lint, assets, frontend, rspec]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done

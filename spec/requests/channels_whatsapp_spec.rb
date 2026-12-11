@@ -25,6 +25,19 @@ RSpec.describe 'WhatsApp channel webhook endpoints', aggregate_failures: true, t
       end
     end
 
+    context 'when the verify token is wrong' do
+      let(:secret_token) { 'sentinel-wrong-verify-token' }
+
+      it 'returns 422 without logging the query string' do
+        allow(Rails.logger).to receive(:error)
+
+        get "/api/v1/channels_whatsapp_webhook/#{channel.options[:callback_url_uuid]}", params: params.merge('hub.verify_token': secret_token)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(Rails.logger).not_to have_received(:error).with(include(secret_token))
+      end
+    end
+
     context 'when everything is valid' do
       it 'returns the challenge' do
         get "/api/v1/channels_whatsapp_webhook/#{channel.options[:callback_url_uuid]}", params: params
@@ -88,6 +101,44 @@ RSpec.describe 'WhatsApp channel webhook endpoints', aggregate_failures: true, t
         post "/api/v1/channels_whatsapp_webhook/#{channel.options[:callback_url_uuid]}", headers: { 'X-Hub-Signature-256': "sha256=#{signature}" }, params: json
 
         expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context 'when the signature header is missing' do
+      it 'returns 422' do
+        post "/api/v1/channels_whatsapp_webhook/#{channel.options[:callback_url_uuid]}", params: json
+
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context 'when the channel has no app_secret' do
+      let(:signature) { OpenSSL::HMAC.hexdigest(OpenSSL::Digest.new('sha256'), '', json) }
+
+      before { channel.update!(options: channel.options.except(:app_secret, 'app_secret')) }
+
+      it 'returns 422' do
+        post "/api/v1/channels_whatsapp_webhook/#{channel.options[:callback_url_uuid]}", headers: { 'X-Hub-Signature-256': "sha256=#{signature}" }, params: json
+
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context 'when validation fails on a request carrying secrets' do
+      let(:signature) { 'invalid' }
+      let(:json)      { { sentinel: 'sentinel-body-value' }.to_json }
+
+      it 'logs no request headers, params or body' do
+        allow(Rails.logger).to receive(:error)
+
+        post "/api/v1/channels_whatsapp_webhook/#{channel.options[:callback_url_uuid]}",
+             headers: { 'X-Hub-Signature-256': "sha256=#{signature}", Authorization: 'Bearer sentinel-auth-value', Cookie: 'session=sentinel-cookie-value' },
+             params:  json
+
+        expect(response).to have_http_status(:unprocessable_content)
+        %w[sentinel-body-value sentinel-auth-value sentinel-cookie-value].each do |sentinel|
+          expect(Rails.logger).not_to have_received(:error).with(include(sentinel))
+        end
       end
     end
 

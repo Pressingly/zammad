@@ -15,9 +15,17 @@ module Whatsapp::Webhook
       raise VerificationError if @options[:'hub.challenge'].to_i.zero?
 
       channel = find_channel!(@options[:callback_url_uuid])
-      raise VerificationError if channel.options[:verify_token] != @options[:'hub.verify_token']
+      raise VerificationError if !valid_verify_token?(channel.options[:verify_token])
 
       @options[:'hub.challenge']
+    end
+
+    private
+
+    def valid_verify_token?(expected)
+      return false if expected.blank?
+
+      ActiveSupport::SecurityUtils.secure_compare(expected, @options[:'hub.verify_token'].to_s)
     end
 
     class VerificationError < StandardError

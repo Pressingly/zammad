@@ -89,6 +89,24 @@ RSpec.describe Whatsapp::Webhook::Payload, :aggregate_failures, current_user_id:
       end
     end
 
+    context 'when signature is blank' do
+      let(:signature) { '' }
+
+      it 'raises ValidationError' do
+        expect { described_class.new(json:, uuid:, signature:) }.to raise_error(described_class::ValidationError)
+      end
+    end
+
+    context 'when the channel has no app_secret' do
+      let(:signature) { OpenSSL::HMAC.hexdigest(OpenSSL::Digest.new('sha256'), '', json) }
+
+      before { channel.update!(options: channel.options.except(:app_secret, 'app_secret')) }
+
+      it 'raises ValidationError instead of accepting an empty-key signature' do
+        expect { described_class.new(json:, uuid:, signature:) }.to raise_error(described_class::ValidationError)
+      end
+    end
+
     context 'when signatures match' do
       it 'does not raise any error' do
         expect { described_class.new(json:, uuid:, signature:) }.not_to raise_error
